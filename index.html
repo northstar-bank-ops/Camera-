@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Path Obstacle Alarm</title>
+  <!-- Load Tailwind CSS for responsive layout and utility styling -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* Ensure pure black background and high-contrast legibility */
+    body {
+      background-color: #000000;
+      color: #ffffff;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* High-contrast accent color */
+    .accent-text {
+      color: #00ff88;
+    }
+
+    .accent-bg {
+      background-color: #00ff88;
+      color: #000000;
+    }
+
+    /* Custom slider styling for easier touch interaction */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: #2c2c2e;
+      height: 12px;
+      border-radius: 9999px;
+      outline: none;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: #00ff88;
+      cursor: pointer;
+      border: 3px solid #000000;
+      box-shadow: 0 0 8px rgba(0, 255, 136, 0.6);
+    }
+
+    input[type="range"]::-moz-range-thumb {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: #00ff88;
+      cursor: pointer;
+      border: 3px solid #000000;
+      box-shadow: 0 0 8px rgba(0, 255, 136, 0.6);
+    }
+
+    /* Watch-zone overlay in the center 50% of the camera view */
+    .watch-zone {
+      position: absolute;
+      top: 25%;
+      left: 25%;
+      width: 50%;
+      height: 50%;
+      border: 4px dashed #00ff88;
+      border-radius: 14px;
+      pointer-events: none;
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .watch-zone.alert {
+      border-color: #ff3b30;
+      background-color: rgba(255, 59, 48, 0.35);
+      box-shadow: 0 0 20px rgba(255, 59, 48, 0.7);
+    }
+
+    /* Status box alert state */
+    .status-box.alert {
+      background-color: #b30000;
+      border-color: #ff4d4d;
+      color: #ffffff;
+    }
+
+    /* Running state for the START/STOP button */
+    #toggleBtn.running {
+      background-color: #ff3b30;
+      color: #ffffff;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-between p-4 sm:p-6">
+
+  <!-- Main container -->
+  <div class="w-full max-w-md flex flex-col items-center gap-4">
+
+    <!-- Header & Live Status Box -->
+    <header class="w-full text-center">
+      <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight accent-text mb-3">
+        Path Obstacle Alarm
+      </h1>
+
+      <div
+        id="status"
+        class="status-box w-full py-5 px-4 rounded-2xl text-xl sm:text-2xl font-bold bg-neutral-900 border-4 border-neutral-700 transition-colors duration-150"
+        role="status"
+        aria-live="assertive"
+      >
+        Tap START to begin
+      </div>
+    </header>
+
+    <!-- Camera Preview Wrapper with Dashed Center Watch-Zone -->
+    <main class="w-full flex flex-col items-center">
+      <div class="relative w-full aspect-[4/3] rounded-2xl overflow-hidden border-4 border-neutral-700 bg-neutral-950 flex items-center justify-center">
+        <video
+          id="video"
+          class="w-full h-full object-cover"
+          playsinline
+          autoplay
+          muted
+        ></video>
+
+        <!-- Placeholder label shown before camera starts -->
+        <div
+          id="cameraPlaceholder"
+          class="absolute inset-0 flex flex-col items-center justify-center text-neutral-400 p-4 text-center pointer-events-none"
+        >
+          <span class="text-4xl mb-2" aria-hidden="true">📷</span>
+          <span class="text-base font-medium">Camera preview will appear here</span>
+        </div>
+
+        <!-- Center 50% watch zone -->
+        <div id="watchZone" class="watch-zone" aria-hidden="true"></div>
+      </div>
+
+      <!-- Hidden canvas used for frame brightness & motion analysis -->
+      <canvas id="canvas" class="hidden"></canvas>
+    </main>
+
+    <!-- Controls Section -->
+    <section class="w-full flex flex-col gap-3 mt-1">
+      <!-- Sensitivity Slider -->
+      <div class="w-full bg-neutral-900 border-2 border-neutral-800 rounded-2xl p-4">
+        <label for="sensitivity" class="block text-base sm:text-lg font-semibold mb-3 text-center">
+          Sensitivity: <span id="sensVal" class="accent-text font-extrabold text-xl">35</span>
+          <span class="block text-xs text-neutral-400 font-normal mt-1">
+            Lower number = more sensitive to obstacles
+          </span>
+        </label>
+        <input
+          type="range"
+          id="sensitivity"
+          min="15"
+          max="80"
+          value="35"
+          class="w-full cursor-pointer"
+          aria-label="Obstacle detection sensitivity"
+        />
+      </div>
+
+      <!-- Huge Touch-Friendly START / STOP Toggle Button -->
+      <button
+        id="toggleBtn"
+        class="w-full py-6 rounded-2xl text-2xl sm:text-3xl font-extrabold accent-bg shadow-lg active:scale-[0.98] transition-transform cursor-pointer"
+        aria-label="Start obstacle detector"
+      >
+        START
+      </button>
+
+      <!-- Test Alarm Sound Button -->
+      <button
+        id="testAlarmBtn"
+        class="w-full py-4 rounded-2xl text-lg sm:text-xl font-bold bg-neutral-800 hover:bg-neutral-700 text-white border-2 border-neutral-600 active:scale-[0.98] transition-transform cursor-pointer"
+        aria-label="Test alarm sound"
+      >
+        Test Alarm Sound
+      </button>
+
+      <!-- Simulate Obstacle Button (for testing inside preview without camera) -->
+      <button
+        id="simulateBtn"
+        class="w-full py-4 rounded-2xl text-lg sm:text-xl font-bold bg-amber-600 hover:bg-amber-500 text-black border-2 border-amber-400 active:scale-[0.98] transition-transform cursor-pointer"
+        aria-label="Simulate obstacle detected"
+      >
+        Simulate Obstacle (No Camera)
+      </button>
+    </section>
+
+    <!-- Brief safety disclaimer -->
+    <footer class="w-full text-center text-xs text-neutral-500 mt-1 pb-2">
+      Assistive prototype only. Always use alongside a white cane or guide dog.
+    </footer>
+  </div>
+
+  <script>
+    // DOM Element References
+    const video = document.getElementById("video");
+    const cameraPlaceholder = document.getElementById("cameraPlaceholder");
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const statusBox = document.getElementById("status");
+    const watchZone = document.getElementById("watchZone");
+    const toggleBtn = document.getElementById("toggleBtn");
+    const testAlarmBtn = document.getElementById("testAlarmBtn");
+    const simulateBtn = document.getElementById("simulateBtn");
+    const sensitivitySlider = document.getElementById("sensitivity");
+    const sensVal = document.getElementById("sensVal");
+
+    // Detector state
+    let stream = null;
+    let running = false;
+    let detectInterval = null;
+    let prevFrame = null;
+
+    // Web Audio API state for continuous "peeeeeeeeeeee" alarm
+    let audioCtx = null;
+    let oscillator = null;
+    let gainNode = null;
+    let isAlarming = false;
+    let alarmHoldTimeout = null;
+
+    // Update sensitivity display when slider moves
+    sensitivitySlider.addEventListener("input", () => {
+      sensVal.textContent = sensitivitySlider.value;
+    });
+
+    /**
+     * Initializes or resumes the Web Audio API context.
+     * Required on mobile browsers (like iOS Safari) inside a user gesture.
+     */
+    function initAudio() {
+      try {
+        if (!audioCtx) {
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (audioCtx.state === "suspended") {
+          audioCtx.resume();
+        }
+      } catch (err) {
+        console.error("Audio initialization error:", err);
+      }
+    }
+
+    /**
+     * Starts the continuous 1200Hz "peeeeeeeeeeee" alarm tone and triggers vibration.
+     */
+    function startAlarm() {
+      if (isAlarming) return;
+      initAudio();
+
+      try {
+        if (audioCtx) {
+          oscillator = audioCtx.createOscillator();
+          gainNode = audioCtx.createGain();
+
+          oscillator.type = "sine"; // Clear continuous whistle/beep
+          oscillator.frequency.setValueAtTime(1200, audioCtx.currentTime); // High-pitched tone
+          gainNode.gain.setValueAtTime(0.8, audioCtx.currentTime); // Loud volume
+
+          oscillator.connect(gainNode);
+          gainNode.connect(audioCtx.destination);
+          oscillator.start();
+        }
+      } catch (err) {
+        console.error("Failed to start alarm oscillator:", err);
+      }
+
+      isAlarming = true;
+      statusBox.textContent = "⚠️ PATH BLOCKED!";
+      statusBox.classList.add("alert");
+      watchZone.classList.add("alert");
+
+      if (navigator.vibrate) {
+        navigator.vibrate([400, 100, 400]);
+      }
+    }
+
+    /**
+     * Stops the continuous alarm tone and resets visual alerts.
+     */
+    function stopAlarm() {
+      if (!isAlarming) return;
+
+      try {
+        if (oscillator) {
+          oscillator.stop();
+          oscillator.disconnect();
+        }
+        if (gainNode) {
+          gainNode.disconnect();
+        }
+      } catch (err) {
+        console.error("Failed to stop alarm oscillator:", err);
+      }
+
+      oscillator = null;
+      gainNode = null;
+      isAlarming = false;
+
+      if (running) {
+        statusBox.textContent = "Scanning ahead... Path Clear";
+      } else {
+        statusBox.textContent = "Tap START to begin";
+      }
+
+      statusBox.classList.remove("alert");
+      watchZone.classList.remove("alert");
+    }
+
+    /**
+     * Triggers the alarm for ~0.9 seconds, resetting the timer if called again.
+     */
+    function triggerAlarmBriefly() {
+      startAlarm();
+      clearTimeout(alarmHoldTimeout);
+      alarmHoldTimeout = setTimeout(() => {
+        stopAlarm();
+      }, 900);
+    }
+
+    // Test Alarm Sound button handler
+    testAlarmBtn.addEventListener("click", () => {
+      initAudio();
+      triggerAlarmBriefly();
+    });
+
+    // Simulate Obstacle button handler (works without camera access)
+    simulateBtn.addEventListener("click", () => {
+      initAudio();
+      speak("Path blocked");
+      triggerAlarmBriefly();
+    });
+
+    /**
+     * Uses SpeechSynthesis to announce status changes aloud for screen-free usability.
+     * @param {string} text - Message to speak aloud.
+     */
+    function speak(text) {
+      try {
+        if ("speechSynthesis" in window) {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(text);
+          window.speechSynthesis.speak(utter);
+        }
+      } catch (err) {
+        console.error("Speech synthesis error:", err);
+      }
+    }
+
+    /**
+     * Captures a small downscaled frame from the video and inspects the center 50%
+     * for sudden brightness drops (obstruction covering lens) or large visual changes.
+     */
+    function analyzeFrame() {
+      if (!running || video.readyState < 2) return;
+
+      const w = 80;
+      const h = 60;
+      canvas.width = w;
+      canvas.height = h;
+      ctx.drawImage(video, 0, 0, w, h);
+
+      // Analyze the center 50% of the camera view
+      const startX = Math.floor(w * 0.25);
+      const startY = Math.floor(h * 0.25);
+      const boxW = Math.floor(w * 0.5);
+      const boxH = Math.floor(h * 0.5);
+
+      const frame = ctx.getImageData(startX, startY, boxW, boxH).data;
+      const pixelCount = boxW * boxH;
+
+      let totalBrightness = 0;
+      let totalDiff = 0;
+
+      for (let i = 0; i < frame.length; i += 4) {
+        const r = frame[i];
+        const g = frame[i + 1];
+        const b = frame[i + 2];
+        const brightness = (r + g + b) / 3;
+        totalBrightness += brightness;
+
+        if (prevFrame) {
+          const prevBrightness = (prevFrame[i] + prevFrame[i + 1] + prevFrame[i + 2]) / 3;
+          totalDiff += Math.abs(brightness - prevBrightness);
+        }
+      }
+
+      const avgBrightness = totalBrightness / pixelCount;
+      const avgDiff = prevFrame ? totalDiff / pixelCount : 0;
+      prevFrame = new Uint8ClampedArray(frame);
+
+      const threshold = parseInt(sensitivitySlider.value, 10);
+
+      // Trigger if camera is covered/very dark OR big sudden obstacle appears in center
+      if (avgBrightness < 22 || avgDiff > threshold) {
+        triggerAlarmBriefly();
+      }
+    }
+
+    /**
+     * Requests camera access (rear camera first, with fallback to any camera)
+     * and starts the obstacle detection loop.
+     */
+    async function startDetector() {
+      initAudio();
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        statusBox.textContent = "Camera unavailable: open over HTTPS or use Simulate button.";
+        speak("Camera unavailable. Please open this app over HTTPS.");
+        return;
+      }
+
+      try {
+        try {
+          // Prefer rear camera on phones
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: "environment" },
+            audio: false
+          });
+        } catch (rearErr) {
+          // Fallback to any available camera (e.g., laptop webcam)
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: true,
+            audio: false
+          });
+        }
+
+        video.srcObject = stream;
+        cameraPlaceholder.classList.add("hidden");
+        running = true;
+        prevFrame = null;
+
+        toggleBtn.textContent = "STOP";
+        toggleBtn.classList.add("running");
+        toggleBtn.setAttribute("aria-label", "Stop obstacle detector");
+
+        statusBox.textContent = "Scanning ahead... Path Clear";
+        statusBox.classList.remove("alert");
+        speak("Path detector started");
+
+        detectInterval = setInterval(analyzeFrame, 150);
+      } catch (err) {
+        console.error("Camera permission error:", err);
+        statusBox.textContent = "Camera blocked in preview. Host on HTTPS or tap Simulate.";
+        speak("Camera blocked. Please allow permission over HTTPS or use simulate mode.");
+      }
+    }
+
+    /**
+     * Stops the camera stream, detection loop, and any active alarm.
+     */
+    function stopDetector() {
+      running = false;
+      clearInterval(detectInterval);
+      clearTimeout(alarmHoldTimeout);
+      stopAlarm();
+
+      if (stream) {
+        stream.getTracks().forEach(track => track.stop());
+        stream = null;
+      }
+      video.srcObject = null;
+      cameraPlaceholder.classList.remove("hidden");
+
+      toggleBtn.textContent = "START";
+      toggleBtn.classList.remove("running");
+      toggleBtn.setAttribute("aria-label", "Start obstacle detector");
+      statusBox.textContent = "Stopped. Tap START to begin";
+      speak("Path detector stopped");
+    }
+
+    // Main START / STOP button handler
+    toggleBtn.addEventListener("click", () => {
+      if (running) {
+        stopDetector();
+      } else {
+        startDetector();
+      }
+    });
+  </script>
+</body>
+</html>
